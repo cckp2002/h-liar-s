@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>학생용 라이어 게임 (업그레이드)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root{
+    --bg:#f5f7fb; --panel:#fff; --border:#d7dde8; --text:#0f172a; --muted:#64748b; --shadow:0 8px 20px rgba(15,23,42,.06);
+    --banner:#fde68a; --purple:#8b5cf6; --orange:#f97316; --blue:#2563eb; --red:#ef4444; --ok:#22c55e; --black:#111827;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Apple SD Gothic Neo,Noto Sans KR,sans-serif;}
+  .wrap{max-width:980px;margin:0 auto;padding:20px}
+  .banner{background:var(--banner);border:1px solid #fcd34d;border-radius:16px;padding:18px 20px;box-shadow:var(--shadow);display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  h1{margin:0;font-size:24px}
+  .badge{background:#111827;color:#fff;border-radius:999px;padding:6px 12px;font-size:12px}
+  .panel{background:#fff;border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);overflow:hidden;margin-bottom:14px}
+  .head{padding:10px 14px;color:#fff;font-weight:700;font-size:14px}
+  .head.orange{background:var(--orange)} .head.purple{background:var(--purple)} .head.blue{background:var(--blue)}
+  .body{padding:14px}
+  input,button{font-size:14px}
+  input{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#fff}
+  button{padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:#fff;cursor:pointer}
+  .muted{color:var(--muted);font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+  .tile{user-select:none;border:2px solid #e5e7eb;border-radius:12px;padding:10px;min-height:52px;background:#fff;display:flex;align-items:center;justify-content:center;text-align:center;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+  .tile.active{outline:3px solid #22c55e}
+  .tile.eliminated{background:#ffeaea;border-color:#ef4444}
+  .tile.revealed{background:#111827;color:#fff;border-color:#111827}
+  .tile.vote{cursor:pointer}
+  .timer{font-variant-numeric:tabular-nums; font-weight:700}
+  @media (max-width: 920px){ .grid{grid-template-columns:repeat(3,1fr)} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner">
+    <div><h1>학생용 라이어 게임</h1><div class="muted">방에 입장하여 역할과 단어(또는 ???)를 확인하세요.</div></div>
+    <div class="badge">제작자 : 조철연</div>
+  </div>
+
+  <div class="panel">
+    <div class="head orange">입장</div>
+    <div class="body">
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <input id="roomId" placeholder="Room ID" value="liar-001">
+        <input id="name" placeholder="이름">
+        <button id="join">입장</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="game" style="display:none">
+    <div class="panel">
+      <div class="head blue">안내</div>
+      <div class="body">
+        <div><b>역할:</b> <span id="roleText">-</span></div>
+        <div><b>단어:</b> <span id="wordText">-</span></div>
+        <div id="msg" class="muted" style="margin-top:6px"></div>
+        <div style="margin-top:6px">타이머: <span class="timer" id="timerText">--:--</span> (<span id="phaseText">idle</span>)</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="head purple">보드</div>
+      <div class="body">
+        <div id="grid" class="grid"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="head orange">행동</div>
+      <div class="body" id="actions">
+        <div id="voteBox" style="display:none">
+          <div class="muted">투표가 열렸습니다. 라이어라고 생각하는 이름을 클릭하세요.</div>
+        </div>
+        <div id="elimBox" style="display:none">
+          <div class="muted">라이어 탈락 단계입니다. 탈락시킬 학생을 선택하세요.</div>
+          <div class="muted" id="elimLeft"></div>
+        </div>
+        <div id="guessBox" style="display:none">
+          <div class="muted">최종 단계입니다. 자신이 생각하는 단어를 입력하세요.</div>
+          <div style="display:flex;gap:8px;margin-top:6px">
+            <input id="guessWord" placeholder="추리 단어">
+            <button id="sendGuess">제출</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="answerReveal" class="panel" style="display:none">
+      <div class="head blue">정체 공개</div>
+      <div class="body"><b>라이어의 정체가 공개되었습니다.</b> 보드에서 검정색으로 표시됩니다.</div>
+    </div>
+  </div>
+</div>
+
+<!-- Firebase -->
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-analytics.js";
+import { getFirestore, doc, getDoc, onSnapshot, setDoc, collection } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAu7k3L7AhV9OfA8iguwP2LBeQqo1Ebejg",
+  authDomain: "history-bingo-3338f.firebaseapp.com",
+  projectId: "history-bingo-3338f",
+  storageBucket: "history-bingo-3338f.firebasestorage.app",
+  messagingSenderId: "484894890852",
+  appId: "1:484894890852:web:f48073b900c331d5dcb871",
+  measurementId: "G-Z64Y7N1616"
+};
+const app = initializeApp(firebaseConfig);
+getAnalytics(app);
+const db = getFirestore(app);
+
+const qs=id=>document.getElementById(id);
+let me="", roomId="", role="common"; let canVote=true; let elimQuota=0; let myElims=[]; let timerTick=null;
+
+const mmss=(sec)=>{sec=Math.max(0,sec|0); const m=String(Math.floor(sec/60)).padStart(2,"0"); const s=String(sec%60).padStart(2,"0"); return `${m}:${s}`;};
+
+function renderGrid(room, clickable=false, onClick=null){
+  const g=qs("grid"); g.innerHTML="";
+  (room.players||[]).forEach(name=>{
+    const d=document.createElement("div");
+    d.className="tile"; d.textContent=name;
+    if ((room.currentSpeaker||"")===name) d.classList.add("active");
+    if ((room.eliminated||[]).includes(name)) d.classList.add("eliminated");
+    if ((room.revealedLiars||[]).includes(name)) d.classList.add("revealed");
+    if (clickable && !d.classList.contains("eliminated")){
+      d.classList.add("vote");
+      d.onclick=()=>onClick?.(name);
+    }
+    g.appendChild(d);
+  });
+}
+
+qs("join").onclick = async ()=>{
+  roomId = qs("roomId").value.trim();
+  me = qs("name").value.trim();
+  if(!roomId||!me) return alert("Room ID와 이름을 입력하세요.");
+
+  onSnapshot(doc(db,"liarRooms",roomId), async (snap)=>{
+    if(!snap.exists()) return alert("방을 찾을 수 없습니다.");
+    const room = snap.data();
+    const players = room.players||[];
+    if (!players.includes(me)) return alert("이 방에 등록되지 않았습니다. 교사에게 문의하세요.");
+
+    // 역할/단어
+    const liarList = room.liars||[];
+    role = liarList.includes(me) ? "liar" : "common";
+    qs("roleText").textContent = role==="liar" ? "라이어" : "일반";
+    const wordShown = role==="liar" ? "???" : (room.word || "-");
+    qs("wordText").textContent = wordShown;
+    qs("msg").textContent = (role==="liar")
+      ? "당신은 라이어입니다. 정체를 숨기고 발언 속 단서를 모아 단어를 추리하세요!"
+      : "단어를 알고 있는 여러분! 발언 속에서 라이어를 찾아내세요!";
+
+    // 타이머(발언/투표 단계 표시)
+    const T = room.timer || {phase:"idle", startedAt:null, totalSec:0};
+    const phase = T.phase || "idle";
+    if (timerTick) clearInterval(timerTick);
+    timerTick = setInterval(()=>{
+      let remain = T.totalSec||0;
+      if (T.startedAt && (phase==="vote"||phase==="speak")) {
+        const elapsed = Math.floor((Date.now()-T.startedAt)/1000);
+        remain = Math.max(0, (T.totalSec||0) - elapsed);
+      }
+      qs("timerText").textContent = mmss(remain);
+      qs("phaseText").textContent = phase;
+    },1000);
+
+    // 보드
+    const voting = room.votingOpen===true;
+    const elimination = room.eliminationOpen===true;
+    renderGrid(room, voting || (elimination && role==="liar"), async (name)=>{
+      if (voting && canVote) {
+        if (name===me) return alert("자기 자신에게는 투표할 수 없습니다.");
+        await setDoc(doc(db,"liarRooms",roomId,"votes",me), { voter:me, target:name, round: room.votingRound||room.currentRound||0 }, { merge:true });
+        canVote=false;
+        alert(`'${name}'에게 투표했습니다.`);
+      } else if (elimination && role==="liar") {
+        if (name===me) return alert("자신을 탈락시킬 수 없습니다.");
+        if ((room.liars||[]).includes(name)) return alert("라이어는 탈락 대상에서 제외됩니다.");
+        if ((room.eliminated||[]).includes(name)) return alert("이미 탈락한 학생입니다.");
+        if (myElims.includes(name)) return;
+        if (myElims.length >= elimQuota) return alert("이번 라운드의 탈락 한도를 초과했습니다.");
+        myElims.push(name);
+        await setDoc(doc(db,"liarRooms",roomId,"elims",me), { liar:me, targets: myElims, round: room.eliminationRound||room.currentRound||0 }, { merge:true });
+        alert(`'${name}' 탈락 대상으로 선택(임시).`);
+      }
+    });
+
+    // 액션 영역
+    qs("voteBox").style.display = voting ? "block" : "none";
+    qs("elimBox").style.display = elimination ? (role==="liar"?"block":"none") : "none";
+    qs("guessBox").style.display = room.status==="final" && role==="liar" ? "block" : "none";
+    qs("answerReveal").style.display = (room.revealedLiars||[]).length>0 ? "block" : "none";
+
+    // 라이어 탈락 한도 / 라운드 전환 시 초기화
+    elimQuota = Number(room.settings?.elimPerRound||0);
+    if (room.status==="started" && room.currentRound) { canVote=true; myElims=[]; }
+
+    qs("game").style.display = "block";
+  });
+};
+
+qs("sendGuess").onclick = async ()=>{
+  const gw = (qs("guessWord").value||"").trim();
+  if (!gw) return alert("단어를 입력하세요.");
+  await setDoc(doc(db,"liarRooms",roomId,"guesses",me), { liar:me, guess:gw, at: Date.now() }, { merge:true });
+  alert("추리 단어를 제출했습니다.");
+};
+</script>
+</body>
+</html>
